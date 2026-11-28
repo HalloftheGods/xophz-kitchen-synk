@@ -109,6 +109,11 @@ trait Kitchen_Synk_API_Auth_Trait {
             return new WP_Error( 'invalid_otp', 'Invalid or expired verification code. Please check code or resend.', array( 'status' => 400 ) );
         }
 
+        $age_check = $this->validate_age_gate_request( $request );
+        if ( is_wp_error( $age_check ) ) {
+            return $age_check;
+        }
+
         delete_transient( $transient_key );
 
         if ( email_exists( $email ) ) {
@@ -129,6 +134,13 @@ trait Kitchen_Synk_API_Auth_Trait {
         $user_id = wp_create_user( $username, $password, $email );
         if ( is_wp_error( $user_id ) ) {
             return $user_id;
+        }
+
+        if ( class_exists( 'Xophz_Compass_Age_Gate' ) ) {
+            Xophz_Compass_Age_Gate::record_verification( (int) $user_id );
+        } else {
+            update_user_meta( $user_id, '_xophz_age_verified_at', gmdate( 'c' ) );
+            update_user_meta( $user_id, '_xophz_age_verified_min', 13 );
         }
 
         $display_name = ! empty( $name ) ? $name : $username;
@@ -340,6 +352,32 @@ trait Kitchen_Synk_API_Auth_Trait {
                 'needs_username_selection' => false,
             ),
         ) );
+    }
+
+    private function validate_age_gate_request( WP_REST_Request $request ) {
+        if ( class_exists( 'Xophz_Compass_Age_Gate' ) ) {
+            return Xophz_Compass_Age_Gate::validate_request( $request );
+        }
+
+        $params = $request->get_json_params();
+        if ( ! is_array( $params ) || empty( $params ) ) {
+            $params = $request->get_params();
+        }
+        $year  = (int) ( $params['birth_year'] ?? $params['birthYear'] ?? 0 );
+        $month = (int) ( $params['birth_month'] ?? $params['birthMonth'] ?? 0 );
+        $now_y = (int) gmdate( 'Y' );
+        $now_m = (int) gmdate( 'n' );
+        $now_d = (int) gmdate( 'j' );
+
+        if ( $year < 1900 || $year > $now_y || $month < 1 || $month > 12 ) {
+            return new WP_Error( 'age_gate_required', 'Please enter your date of birth to continue.', array( 'status' => 400, 'requires_age_gate' => true ) );
+        }
+        $last_day = (int) gmdate( 't', gmmktime( 0, 0, 0, $month, 1, $year ) );
+        $age      = $now_y - $year - ( ( $now_m < $month || ( $now_m === $month && $now_d < $last_day ) ) ? 1 : 0 );
+        if ( $age < 13 ) {
+            return new WP_Error( 'age_gate_ineligible', 'We are unable to complete registration at this time.', array( 'status' => 403, 'ineligible' => true ) );
+        }
+        return true;
     }
 
     public function rest_get_license( WP_REST_Request $request ) {
