@@ -107,6 +107,12 @@ class Kitchen_Synk_API {
             'permission_callback' => '__return_true',
         ) );
 
+        register_rest_route( 'kitchen-synk/v1', '/stripe/billing-portal', array(
+            'methods'             => WP_REST_Server::CREATABLE,
+            'callback'            => array( $this, 'rest_create_billing_portal_session' ),
+            'permission_callback' => 'is_user_logged_in',
+        ) );
+
         register_rest_route( 'kitchen-synk/v1', '/stripe/webhook', array(
             'methods'             => WP_REST_Server::CREATABLE,
             'callback'            => array( $this, 'rest_stripe_webhook' ),
