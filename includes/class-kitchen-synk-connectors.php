@@ -16,10 +16,10 @@ if ( ! defined( 'WPINC' ) ) {
 class Kitchen_Synk_Connectors {
 
 	/**
-	 * Connector ids, in lookup order. `google` is registered by the AI provider for Google;
-	 * `google_gemini_api_key` is the COMPASS alias that shares the same setting.
+	 * Connector ids, in lookup order. `google` is the official connector registered by the AI
+	 * provider for Google.
 	 */
-	const GEMINI_CONNECTORS = array( 'google', 'google_gemini_api_key' );
+	const GEMINI_CONNECTORS = array( 'google' );
 
 	const STRIPE_SECRET_CONNECTOR  = 'stripe_secret_key';
 	const STRIPE_WEBHOOK_CONNECTOR = 'kitchen_synk_stripe_webhook_secret';
