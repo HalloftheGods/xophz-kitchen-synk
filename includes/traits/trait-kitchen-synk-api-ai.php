@@ -11,16 +11,7 @@ trait Kitchen_Synk_API_AI_Trait {
     }
 
     private function get_gemini_model() {
-        if ( function_exists( 'wp_get_connectors' ) ) {
-            $connectors = wp_get_connectors();
-            if ( ! empty( $connectors['google']['options']['model']['setting_name'] ) ) {
-                $model = get_option( $connectors['google']['options']['model']['setting_name'], '' );
-                if ( ! empty( $model ) ) {
-                    return $model;
-                }
-            }
-        }
-        return 'gemini-3.6-flash';
+        return Kitchen_Synk_Gemini::get_primary_model();
     }
 
     private function call_gemini( $contents, $schema = null ) {
@@ -30,14 +21,11 @@ trait Kitchen_Synk_API_AI_Trait {
         }
 
         // Every Gemini call through this trait (REST and the /api paths) needs a logged-in user and
-        // counts against that user's hourly allowance.
+        // counts against that user's hourly allowance once per logical request.
         $allowance = Kitchen_Synk_AI_Gate::consume_allowance();
         if ( is_wp_error( $allowance ) ) {
             return $allowance;
         }
-
-        $model = $this->get_gemini_model();
-        $url = 'https://generativelanguage.googleapis.com/v1beta/models/' . $model . ':generateContent';
 
         $body = array(
             'contents' => $contents,
@@ -50,33 +38,21 @@ trait Kitchen_Synk_API_AI_Trait {
             $body['generationConfig']['responseSchema'] = $schema;
         }
 
-        $response = wp_remote_post( $url, array(
-            'headers'     => Kitchen_Synk_Connectors::gemini_headers( $api_key, array( 'User-Agent' => 'aistudio-build' ) ),
-            'body'        => wp_json_encode( $body ),
-            'method'      => 'POST',
-            'data_format' => 'body',
-            'timeout'     => 60,
-        ) );
+        $gemini_res = Kitchen_Synk_Gemini::generate_json(
+            $api_key,
+            $body,
+            array(
+                'extra_headers'   => array( 'User-Agent' => 'aistudio-build' ),
+                'budget_seconds'  => 55,
+                'attempt_timeout' => 22,
+            )
+        );
 
-        if ( is_wp_error( $response ) ) {
-            return new WP_Error( 'gemini_error', $response->get_error_message(), array( 'status' => 500 ) );
+        if ( is_wp_error( $gemini_res ) ) {
+            return $gemini_res;
         }
 
-        $response_code = wp_remote_retrieve_response_code( $response );
-        $response_body = wp_remote_retrieve_body( $response );
-        $data = json_decode( $response_body, true );
-
-        if ( $response_code !== 200 ) {
-            $error_message = isset( $data['error']['message'] ) ? $data['error']['message'] : 'Failed to call Gemini API.';
-            return new WP_Error( 'gemini_error', $error_message, array( 'status' => $response_code ) );
-        }
-
-        if ( isset( $data['candidates'][0]['content']['parts'][0]['text'] ) ) {
-            $result_text = $data['candidates'][0]['content']['parts'][0]['text'];
-            return json_decode( $result_text, true );
-        }
-
-        return new WP_Error( 'gemini_error', 'Invalid response format from Gemini API.', array( 'status' => 500 ) );
+        return $gemini_res['json'];
     }
 
     // The daily quota (get_user_quota_info, check_and_increment_ai_quota) lives in
@@ -100,10 +76,10 @@ trait Kitchen_Synk_API_AI_Trait {
             return new WP_REST_Response( array( 'error' => 'No inventory items provided for recipe creation' ), 400 );
         }
 
-        $user_id = get_current_user_id();
-        $quota_res = $this->check_and_increment_ai_quota( $user_id );
-        if ( is_wp_error( $quota_res ) ) {
-            return $quota_res;
+        $user_id     = get_current_user_id();
+        $quota_check = $this->check_ai_quota_available( $user_id );
+        if ( is_wp_error( $quota_check ) ) {
+            return $quota_check;
         }
 
         $itemSummaryLines = array();
@@ -162,6 +138,11 @@ CRITICAL DIRECTIVES FOR RECIPE GENERATION:
             $item_names = array( '' );
         }
 
+        $use_item_enum = ! empty( $item_names ) && count( $item_names ) <= 40 && array( '' ) !== $item_names;
+        $inventory_item_schema = $use_item_enum
+            ? array( 'type' => 'STRING', 'enum' => $item_names )
+            : array( 'type' => 'STRING' );
+
         $schema = array(
             'type'       => 'OBJECT',
             'properties' => array(
@@ -178,11 +159,11 @@ CRITICAL DIRECTIVES FOR RECIPE GENERATION:
                             'difficulty'         => array( 'type' => 'STRING', 'enum' => array('Easy', 'Medium', 'Advanced') ),
                             'usedExpiringItems'  => array(
                                 'type'  => 'ARRAY',
-                                'items' => array( 'type' => 'STRING', 'enum' => $item_names ),
+                                'items' => $inventory_item_schema,
                             ),
                             'otherUsedItems'     => array(
                                 'type'  => 'ARRAY',
-                                'items' => array( 'type' => 'STRING', 'enum' => $item_names ),
+                                'items' => $inventory_item_schema,
                             ),
                             'missingIngredients' => array(
                                 'type'  => 'ARRAY',
@@ -221,10 +202,18 @@ CRITICAL DIRECTIVES FOR RECIPE GENERATION:
 
         $result = $this->call_gemini( $contents, $schema );
         if ( is_wp_error( $result ) ) {
-            return new WP_REST_Response( array( 'error' => $result->get_error_message() ), $result->get_error_data()['status'] );
+            $err_data = $result->get_error_data();
+            $status   = ( is_array( $err_data ) && ! empty( $err_data['status'] ) ) ? (int) $err_data['status'] : 500;
+            return new WP_REST_Response( array( 'error' => $result->get_error_message(), 'code' => $result->get_error_code() ), $status );
         }
 
-        $recipes = isset( $result['recipes'] ) ? $result['recipes'] : array();
+        $recipes = isset( $result['recipes'] ) ? $result['recipes'] : ( is_array( $result ) ? $result : array() );
+        if ( isset( $recipes['title'] ) ) {
+            $recipes = array( $recipes );
+        }
+        if ( empty( $recipes ) || ! is_array( $recipes ) ) {
+            return new WP_REST_Response( array( 'error' => 'AI returned no valid recipes. Please try again.', 'code' => 'json_parse_error' ), 502 );
+        }
 
         // Backend validation for hallucinations and unique ID generation
         foreach ( $recipes as &$r ) {
@@ -256,6 +245,14 @@ CRITICAL DIRECTIVES FOR RECIPE GENERATION:
             $r['missingIngredients'] = $missing;
         }
 
-        return new WP_REST_Response( array( 'recipes' => $recipes ), 200 );
+        $quota_res = $this->increment_ai_quota( $user_id );
+
+        return new WP_REST_Response(
+            array(
+                'recipes' => $recipes,
+                'quota'   => is_array( $quota_res ) ? $quota_res : $this->get_user_quota_info( $user_id ),
+            ),
+            200
+        );
     }
 }

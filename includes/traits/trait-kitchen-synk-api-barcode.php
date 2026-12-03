@@ -288,7 +288,9 @@ trait Kitchen_Synk_API_Barcode_Trait {
 
         $result = $this->call_gemini( $contents, $schema );
         if ( is_wp_error( $result ) ) {
-            return new WP_REST_Response( array( 'error' => $result->get_error_message() ), $result->get_error_data()['status'] );
+            $err_data = $result->get_error_data();
+            $status   = ( is_array( $err_data ) && ! empty( $err_data['status'] ) ) ? (int) $err_data['status'] : 500;
+            return new WP_REST_Response( array( 'error' => $result->get_error_message(), 'code' => $result->get_error_code() ), $status );
         }
 
         return new WP_REST_Response( $result, 200 );
@@ -348,7 +350,9 @@ trait Kitchen_Synk_API_Barcode_Trait {
 
         $result = $this->call_gemini( $contents, $schema );
         if ( is_wp_error( $result ) ) {
-            return new WP_REST_Response( array( 'error' => $result->get_error_message() ), $result->get_error_data()['status'] );
+            $err_data = $result->get_error_data();
+            $status   = ( is_array( $err_data ) && ! empty( $err_data['status'] ) ) ? (int) $err_data['status'] : 500;
+            return new WP_REST_Response( array( 'error' => $result->get_error_message(), 'code' => $result->get_error_code() ), $status );
         }
 
         return new WP_REST_Response( array( 'items' => isset( $result['items'] ) ? $result['items'] : array() ), 200 );

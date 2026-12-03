@@ -11,16 +11,7 @@ trait Xophz_Kitchen_Synk_API_AI {
     }
 
     private function get_gemini_model() {
-        if ( function_exists( 'wp_get_connectors' ) ) {
-            $connectors = wp_get_connectors();
-            if ( ! empty( $connectors['google']['options']['model']['setting_name'] ) ) {
-                $model = get_option( $connectors['google']['options']['model']['setting_name'], '' );
-                if ( ! empty( $model ) ) {
-                    return $model;
-                }
-            }
-        }
-        return 'gemini-3.6-flash';
+        return Kitchen_Synk_Gemini::get_primary_model();
     }
 
     public function generate_recipes( WP_REST_Request $request ) {
@@ -62,16 +53,16 @@ trait Xophz_Kitchen_Synk_API_AI {
             ) );
         }
 
-        // Per-user hourly Gemini allowance (logged-in users only), then the daily tier quota.
+        // Check server-enforced daily tier quota availability without decrementing until Gemini succeeds,
+        // then check the per-user hourly allowance.
+        $quota_check = $this->check_ai_quota_available( $user_id );
+        if ( is_wp_error( $quota_check ) ) {
+            return $quota_check;
+        }
+
         $allowance = Kitchen_Synk_AI_Gate::consume_allowance();
         if ( is_wp_error( $allowance ) ) {
             return $allowance;
-        }
-
-        // Server-enforced daily rate limit quota check
-        $quota_res = $this->check_and_increment_ai_quota( $user_id );
-        if ( is_wp_error( $quota_res ) ) {
-            return $quota_res;
         }
 
         // Get past suggestions for context
@@ -98,6 +89,12 @@ trait Xophz_Kitchen_Synk_API_AI {
             $prompt .= "DO NOT suggest these recipes again (already suggested): " . implode(', ', $past_titles) . "\n";
         }
         $prompt .= "CRITICAL: The 'usedExpiringItems' and 'otherUsedItems' MUST EXACTLY match the names provided in 'Available Inventory'. Do not hallucinate items the user does not have. If an item is needed but not in inventory, put it in 'missingIngredients'.\n";
+        $prompt .= "Return ONLY a valid JSON array of recipe objects matching the required schema (id, title, description, prepTime, cookTime, difficulty, usedExpiringItems, otherUsedItems, missingIngredients, instructions, dietaryTags, caloriesPerServing, servings, wasteSavingTip, usedIngredientAmounts).\n";
+
+        $use_item_enum = ! empty( $item_names ) && count( $item_names ) <= 40;
+        $inventory_item_schema = $use_item_enum
+            ? array( 'type' => 'string', 'enum' => $item_names )
+            : array( 'type' => 'string' );
 
         $schema = array(
             'type' => 'array',
@@ -112,11 +109,11 @@ trait Xophz_Kitchen_Synk_API_AI {
                     'difficulty' => array('type' => 'string', 'enum' => array('Easy', 'Medium', 'Advanced')),
                     'usedExpiringItems' => array(
                         'type' => 'array',
-                        'items' => array('type' => 'string', 'enum' => empty($item_names) ? array('') : $item_names)
+                        'items' => $inventory_item_schema
                     ),
                     'otherUsedItems' => array(
                         'type' => 'array',
-                        'items' => array('type' => 'string', 'enum' => empty($item_names) ? array('') : $item_names)
+                        'items' => $inventory_item_schema
                     ),
                     'missingIngredients' => array(
                         'type' => 'array',
@@ -152,66 +149,26 @@ trait Xophz_Kitchen_Synk_API_AI {
             )
         );
 
-        $model = $this->get_gemini_model();
-        $response = null;
-        $code = 0;
-        $body_res = array();
-        $last_err_msg = '';
+        $gemini_res = Kitchen_Synk_Gemini::generate_json(
+            $api_key,
+            $body,
+            array(
+                'budget_seconds'  => 55,
+                'attempt_timeout' => 22,
+            )
+        );
 
-        $gemini_url = "https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent";
-        
-        $res = wp_remote_post( $gemini_url, array(
-                'headers' => Kitchen_Synk_Connectors::gemini_headers( $api_key ),
-                'body'    => wp_json_encode( $body ),
-                'timeout' => 30,
-            ) );
-
-            if ( is_wp_error( $res ) ) {
-                $last_err_msg = $res->get_error_message();
-            } else {
-                $c = wp_remote_retrieve_response_code( $res );
-                $b = json_decode( wp_remote_retrieve_body( $res ), true );
-
-                if ( $c === 200 && ! empty( $b['candidates'][0]['content']['parts'][0]['text'] ) ) {
-                    $response = $res;
-                    $code = $c;
-                    $body_res = $b;
-                } else {
-                    if ( ! empty( $b['error']['message'] ) ) {
-                        $msg = $b['error']['message'];
-                        $last_err_msg = "Model {$model} error ({$c}): " . $msg;
-                    } else {
-                        $last_err_msg = "Model {$model} returned status {$c}";
-                    }
-                }
-            }
-
-        if ( $code !== 200 || empty( $body_res['candidates'][0]['content']['parts'][0]['text'] ) ) {
-            $is_rate_limit = ( $code === 429 ) || ( stripos( $last_err_msg, 'quota' ) !== false ) || ( stripos( $last_err_msg, 'rate limit' ) !== false );
-            $error_code = $is_rate_limit ? 'gemini_rate_limit' : 'gemini_api_error';
-            $error_msg = ! empty( $last_err_msg ) ? $last_err_msg : 'Failed to generate recipes from AI.';
-            
-            return new WP_Error(
-                $error_code,
-                $error_msg,
-                array(
-                    'status' => $code === 429 ? 429 : 500,
-                    'data' => array( 'retryAfter' => 30 )
-                )
-            );
+        if ( is_wp_error( $gemini_res ) ) {
+            return $gemini_res;
         }
 
-        $raw_text = $body_res['candidates'][0]['content']['parts'][0]['text'];
-        
-        // Clean markdown backticks if any
-        $raw_text = preg_replace('/```json/i', '', $raw_text);
-        $raw_text = preg_replace('/```/', '', $raw_text);
-        $raw_text = trim($raw_text);
+        $recipes = $gemini_res['json'];
+        if ( isset( $recipes['recipes'] ) && is_array( $recipes['recipes'] ) ) {
+            $recipes = $recipes['recipes'];
+        }
 
-        $recipes = json_decode( $raw_text, true );
-        
-        if ( ! is_array( $recipes ) ) {
-            return new WP_Error( 'json_parse_error', 'Failed to parse JSON from AI: ' . substr($raw_text, 0, 200), array( 'status' => 500 ) );
+        if ( ! is_array( $recipes ) || empty( $recipes ) ) {
+            return new WP_Error( 'json_parse_error', 'AI returned no valid recipes. Please try again.', array( 'status' => 502 ) );
         }
 
         $user_id = get_current_user_id();
@@ -272,12 +229,14 @@ trait Xophz_Kitchen_Synk_API_AI {
             }
         }
 
-        // Save generated recipes to 4-hour transient cache
+        // Save generated recipes to 4-hour transient cache and count daily quota only on success.
         set_transient( $cache_key, $recipes, 4 * HOUR_IN_SECONDS );
+        $quota_res = $this->increment_ai_quota( $user_id );
 
         return rest_ensure_response( array(
             'recipes' => $recipes,
             'cached'  => false,
+            'model'   => $gemini_res['model'],
             'quota'   => is_array( $quota_res ) ? $quota_res : $this->get_user_quota_info( $user_id ),
         ) );
     }
@@ -382,16 +341,16 @@ trait Xophz_Kitchen_Synk_API_AI {
             ) );
         }
 
-        // Per-user hourly Gemini allowance (logged-in users only), then the daily tier quota.
+        // Check server-side daily quota availability without incrementing until Gemini succeeds,
+        // then consume the per-user hourly allowance.
+        $quota_check = $this->check_ai_quota_available( $user_id );
+        if ( is_wp_error( $quota_check ) ) {
+            return $quota_check;
+        }
+
         $allowance = Kitchen_Synk_AI_Gate::consume_allowance();
         if ( is_wp_error( $allowance ) ) {
             return $allowance;
-        }
-
-        // Check server-side daily quota
-        $quota_res = $this->check_and_increment_ai_quota( $user_id );
-        if ( is_wp_error( $quota_res ) ) {
-            return $quota_res;
         }
 
         $prompt  = "You are a zero-waste culinary AI expert named Xophz-COMPASS. Generate a weekly meal plan.\n";
@@ -403,65 +362,44 @@ trait Xophz_Kitchen_Synk_API_AI {
         $prompt .= '[{"day": "Monday", "slot": "Breakfast", "recipe": {"id": "ai_plan_1", "title": "...", "description": "...", "prepTime": "15 mins", "cookTime": "10 mins", "difficulty": "Easy", "usedExpiringItems": [], "otherUsedItems": [], "missingIngredients": [{"name": "...", "amount": "..."}], "instructions": ["..."], "dietaryTags": ["..."], "caloriesPerServing": 350, "servings": 2, "wasteSavingTip": "..."}}]';
 
         $body = array(
-            'contents' => array(
-                array( 'parts' => array( array( 'text' => $prompt ) ) )
+            'contents'         => array(
+                array( 'parts' => array( array( 'text' => $prompt ) ) ),
+            ),
+            'generationConfig' => array(
+                'responseMimeType' => 'application/json',
+            ),
+        );
+
+        $gemini_res = Kitchen_Synk_Gemini::generate_json(
+            $api_key,
+            $body,
+            array(
+                'budget_seconds'  => 55,
+                'attempt_timeout' => 22,
             )
         );
 
-        $model = $this->get_gemini_model();
-        $response = null;
-        $code = 0;
-        $body_res = array();
-        $last_err_msg = '';
-
-        $gemini_url = "https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent";
-        
-        $res = wp_remote_post( $gemini_url, array(
-            'headers' => Kitchen_Synk_Connectors::gemini_headers( $api_key ),
-            'body'    => wp_json_encode( $body ),
-            'timeout' => 35,
-        ) );
-
-        if ( is_wp_error( $res ) ) {
-            $last_err_msg = $res->get_error_message();
-        } else {
-            $c = wp_remote_retrieve_response_code( $res );
-            $b = json_decode( wp_remote_retrieve_body( $res ), true );
-
-            if ( $c === 200 && ! empty( $b['candidates'][0]['content']['parts'][0]['text'] ) ) {
-                $response = $res;
-                $code = $c;
-                $body_res = $b;
-            } else {
-                if ( ! empty( $b['error']['message'] ) ) {
-                    $last_err_msg = "Model {$model} error ({$c}): " . $b['error']['message'];
-                } else {
-                    $last_err_msg = "Model {$model} returned status {$c}";
-                }
-            }
+        if ( is_wp_error( $gemini_res ) ) {
+            return $gemini_res;
         }
 
-        if ( $code !== 200 || empty( $body_res['candidates'][0]['content']['parts'][0]['text'] ) ) {
-            return new WP_Error( 'gemini_error', 'Gemini API Error: ' . ( $last_err_msg ?: 'Invalid response structure' ), array( 'status' => 500 ) );
+        $entries = $gemini_res['json'];
+        if ( isset( $entries['entries'] ) && is_array( $entries['entries'] ) ) {
+            $entries = $entries['entries'];
         }
 
-        $raw_text = $body_res['candidates'][0]['content']['parts'][0]['text'];
-        $raw_text = preg_replace('/```json/i', '', $raw_text);
-        $raw_text = preg_replace('/```/', '', $raw_text);
-        $raw_text = trim($raw_text);
-
-        $entries = json_decode( $raw_text, true );
-        
-        if ( ! is_array( $entries ) ) {
-            return new WP_Error( 'json_parse_error', 'Failed to parse JSON from AI: ' . substr($raw_text, 0, 200), array( 'status' => 500 ) );
+        if ( ! is_array( $entries ) || empty( $entries ) ) {
+            return new WP_Error( 'json_parse_error', 'AI returned no valid meal plan entries. Please try again.', array( 'status' => 502 ) );
         }
 
-        // Cache meal plan in 6-hour transient cache
+        // Cache meal plan in 6-hour transient cache and increment daily quota on success.
         set_transient( $cache_key, $entries, 6 * HOUR_IN_SECONDS );
+        $quota_res = $this->increment_ai_quota( $user_id );
 
         return rest_ensure_response( array(
             'entries' => $entries,
             'cached'  => false,
+            'model'   => $gemini_res['model'],
             'quota'   => is_array( $quota_res ) ? $quota_res : $this->get_user_quota_info( $user_id ),
         ) );
     }

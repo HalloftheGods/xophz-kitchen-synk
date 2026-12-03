@@ -61,7 +61,11 @@ Notes:
 * `/checkout/verify` only accepts a paid session less than a day old, and never signs a payer in to an account that already existed.
 * Images sent to the Gemini scan routes are capped at 5 MB decoded (413 above that), and the non-REST `/api/gemini/*` paths read at most 7 MB of request body.
 * The non-REST `/api/*` paths answer CORS only for this site's own origin (home and site URL). To allow another app origin, add it with the `xophz_kitchen_synk_allowed_origins` filter. Cookies are never allowed cross-origin.
-* Counters live in transients and key on `REMOTE_ADDR`. Behind a proxy, make the web server set `REMOTE_ADDR` from the proxy (or map the visitor address with the `xophz_kitchen_synk_client_ip` filter), or every visitor shares one counter.
+* Counts live in transients and key on `REMOTE_ADDR`. Behind a proxy, make the web server set `REMOTE_ADDR` from the proxy (or map the visitor address with the `xophz_kitchen_synk_client_ip` filter), or every visitor shares one counter.
+* All Gemini AI endpoints (`/generate-recipes`, `/generate-meal-plan`, `/gemini/scan-barcode`, `/gemini/scan-pantry`, `/gemini/generate-recipes`, and recipe image generation) route through `Kitchen_Synk_Gemini` (`includes/class-kitchen-synk-gemini.php`). Text, JSON, and vision calls fail over automatically across `gemini-3.6-flash`, `gemini-3.5-flash-lite`, and `gemini-3.8-flash` (filterable via `xophz_kitchen_synk_gemini_models`), while recipe image generation fails over across `gemini-3.6-flash` and `gemini-3.8-flash` (filterable via `xophz_kitchen_synk_gemini_image_models`) before falling back to Pollinations AI.
+* Retired Gemini identifiers (`gemini-1.0*`, `gemini-1.5*`, `gemini-2.0*`, `gemini-2.5*`) are automatically rejected if stored in `Settings > Connectors` and replaced with `gemini-3.6-flash`.
+* Text/JSON failover runs inside a 55-second wall-clock budget with bounded per-attempt timeouts (22s standard, 18s lite) and stops immediately on invalid key / auth errors (400 key errors, 401, 403), failing over on `cURL` timeouts, 404, 429, and 5xx upstream errors.
+* Daily user AI quotas are verified up front via `check_ai_quota_available()` and decremented via `increment_ai_quota()` only after Gemini returns a valid response so upstream failures never burn user quota.
 
 ---
 
@@ -91,9 +95,14 @@ Notes:
 
 ```
 wp-content/plugins/xophz-kitchen-synk/
-├── README.md                # Plugin documentation
-├── class-kitchen-synk-api.php # REST API endpoints for AI recipes & saving
-├── xophz-kitchen-synk.php   # Main WordPress plugin bootstrap & settings UI
+├── README.md                              # Plugin documentation
+├── class-kitchen-synk-api.php             # REST API endpoints for AI recipes & saving
+├── xophz-kitchen-synk.php                 # Main WordPress plugin bootstrap & settings UI
+├── includes/
+│   ├── class-kitchen-synk-gemini.php      # Centralized Gemini failover & timeout client
+│   └── traits/                            # Domain API & quota traits
+├── tests/
+│   └── test-kitchen-synk-gemini.php       # CLI unit tests for Gemini failover
 └── public/
-    └── dist/                # Production static export directory
+    └── dist/                              # Production static export directory
 ```

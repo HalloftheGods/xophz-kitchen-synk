@@ -136,9 +136,6 @@ trait Xophz_Kitchen_Synk_API_Recipes {
         // or nobody is logged in, skip Gemini and use the free fallback below.
         $api_key = $this->get_api_key();
         if ( ! empty( $api_key ) && true === Kitchen_Synk_AI_Gate::consume_allowance() ) {
-            // Try Gemini Flash Image generation first
-            $model = $this->get_gemini_model();
-            $url = "https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent";
             $body = array(
                 'contents' => array(
                     array( 'parts' => array( array( 'text' => $ac_prompt ) ) )
@@ -148,17 +145,13 @@ trait Xophz_Kitchen_Synk_API_Recipes {
                 )
             );
 
-            $res = wp_remote_post( $url, array(
-                'headers' => Kitchen_Synk_Connectors::gemini_headers( $api_key ),
-                'body'    => wp_json_encode( $body ),
-                'timeout' => 25,
+            $img_res = Kitchen_Synk_Gemini::generate_image( $api_key, $body, array(
+                'budget_seconds'  => 28,
+                'attempt_timeout' => 14,
             ) );
 
-            if ( ! is_wp_error( $res ) && wp_remote_retrieve_response_code( $res ) === 200 ) {
-                $json = json_decode( wp_remote_retrieve_body( $res ), true );
-                if ( ! empty( $json['candidates'][0]['content']['parts'][0]['inlineData']['data'] ) ) {
-                    return base64_decode( $json['candidates'][0]['content']['parts'][0]['inlineData']['data'] );
-                }
+            if ( ! is_wp_error( $img_res ) && ! empty( $img_res['image_bytes'] ) ) {
+                return $img_res['image_bytes'];
             }
         }
 

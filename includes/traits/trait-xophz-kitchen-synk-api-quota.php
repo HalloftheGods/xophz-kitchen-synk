@@ -49,7 +49,13 @@ trait Xophz_Kitchen_Synk_API_Quota {
         );
     }
 
-    public function check_and_increment_ai_quota( $user_id = null ) {
+    /**
+     * Checks whether the caller has remaining daily AI quota without mutating counters.
+     *
+     * @param int|null $user_id Optional target user id.
+     * @return array|WP_Error Quota summary array when allowed, WP_Error on 401 or 429.
+     */
+    public function check_ai_quota_available( $user_id = null ) {
         $user_id = absint( empty( $user_id ) ? get_current_user_id() : $user_id );
         if ( ! $user_id ) {
             return new WP_Error( 'rest_forbidden', 'Log in to use Kitchen Synk AI.', array( 'status' => 401 ) );
@@ -74,14 +80,40 @@ trait Xophz_Kitchen_Synk_API_Quota {
             );
         }
 
+        return $info;
+    }
+
+    /**
+     * Increments the caller's daily AI quota counter after a successful AI call.
+     *
+     * @param int|null $user_id Optional target user id.
+     * @return array|WP_Error Updated quota summary or 401 WP_Error.
+     */
+    public function increment_ai_quota( $user_id = null ) {
+        $user_id = absint( empty( $user_id ) ? get_current_user_id() : $user_id );
+        if ( ! $user_id ) {
+            return new WP_Error( 'rest_forbidden', 'Log in to use Kitchen Synk AI.', array( 'status' => 401 ) );
+        }
+
+        $info     = $this->get_user_quota_info( $user_id );
         $new_used = $info['used'] + 1;
+
         update_user_meta( $user_id, 'ks_ai_quota_date', date( 'Y-m-d' ) );
         update_user_meta( $user_id, 'ks_ai_quota_used', $new_used );
 
-        $info['used'] = $new_used;
+        $info['used']      = $new_used;
         $info['remaining'] = max( 0, $info['limit'] - $new_used );
 
         return $info;
+    }
+
+    public function check_and_increment_ai_quota( $user_id = null ) {
+        $check = $this->check_ai_quota_available( $user_id );
+        if ( is_wp_error( $check ) ) {
+            return $check;
+        }
+
+        return $this->increment_ai_quota( $user_id );
     }
 
     /**
