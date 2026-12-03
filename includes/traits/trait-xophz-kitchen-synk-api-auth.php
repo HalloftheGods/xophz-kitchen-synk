@@ -117,15 +117,21 @@ trait Xophz_Kitchen_Synk_API_Auth {
         if ( is_wp_error( $user ) ) {
             Kitchen_Synk_Rate_Limit::record( 'login_ip', $client_ip, 15 * MINUTE_IN_SECONDS );
             Kitchen_Synk_Rate_Limit::record( 'login_user', $login_subject, 15 * MINUTE_IN_SECONDS );
-            return new WP_Error( 'login_failed', wp_strip_all_tags( $user->get_error_message() ), array( 'status' => 401 ) );
+            $raw_message   = wp_strip_all_tags( $user->get_error_message() );
+            $clean_message = trim( (string) preg_replace( '/\s*Lost your password\?\s*$/i', '', $raw_message ) );
+            return new WP_Error( 'login_failed', $clean_message ?: 'Invalid username or password.', array( 'status' => 401 ) );
         }
 
         Kitchen_Synk_Rate_Limit::clear( 'login_user', $login_subject );
+        return $this->build_authenticated_response( $user );
+    }
+
+    protected function build_authenticated_response( WP_User $user, string $message = '' ) {
         wp_set_current_user( $user->ID );
         wp_set_auth_cookie( $user->ID, true );
 
         $nonce    = wp_create_nonce( 'wp_rest' );
-        $base_url = home_url( '/kitchen-synk/' );
+        $base_url = function_exists( 'xophz_kitchen_synk_get_base_url' ) ? xophz_kitchen_synk_get_base_url() : home_url( '/kitchen-synk/' );
         $tier     = get_user_meta( $user->ID, 'kitchensynk_user_type', true ) ?: 'starter';
 
         $user_data = array(
@@ -148,12 +154,18 @@ trait Xophz_Kitchen_Synk_API_Auth {
         $saved_profile['planTier'] = $tier;
         $saved_profile['isPro']    = ( $tier !== 'free' && $tier !== 'starter' );
 
-        return rest_ensure_response( array(
+        $payload = array(
             'success' => true,
             'nonce'   => $nonce,
             'user'    => $user_data,
             'profile' => is_array( $saved_profile ) ? $saved_profile : null,
-        ) );
+        );
+
+        if ( '' !== $message ) {
+            $payload['message'] = $message;
+        }
+
+        return rest_ensure_response( $payload );
     }
 
     public function logout_user( WP_REST_Request $request ) {

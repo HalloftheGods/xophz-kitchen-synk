@@ -114,6 +114,10 @@ trait Kitchen_Synk_API_Auth_Trait {
             return $age_check;
         }
 
+        if ( '' !== $password && ( strlen( $password ) < 8 || strlen( $password ) > 256 ) ) {
+            return new WP_Error( 'weak_password', 'Password must be between 8 and 256 characters.', array( 'status' => 400 ) );
+        }
+
         delete_transient( $transient_key );
 
         if ( email_exists( $email ) ) {
@@ -168,6 +172,7 @@ trait Kitchen_Synk_API_Auth_Trait {
             return rest_ensure_response( array(
                 'success'                 => true,
                 'status'                  => 'registered',
+                'nonce'                   => wp_create_nonce( 'wp_rest' ),
                 'user_id'                 => $user_id,
                 'referred_reward_applied' => $referred_reward_applied,
                 'user'                    => array(

@@ -5,12 +5,14 @@ if ( ! defined( 'WPINC' ) ) {
 }
 
 require_once XOPHZ_KITCHEN_SYNK_PATH . 'includes/traits/trait-xophz-kitchen-synk-api-auth.php';
+require_once XOPHZ_KITCHEN_SYNK_PATH . 'includes/traits/trait-xophz-kitchen-synk-api-auth-recovery.php';
 require_once XOPHZ_KITCHEN_SYNK_PATH . 'includes/traits/trait-xophz-kitchen-synk-api-quota.php';
 require_once XOPHZ_KITCHEN_SYNK_PATH . 'includes/traits/trait-xophz-kitchen-synk-api-ai.php';
 require_once XOPHZ_KITCHEN_SYNK_PATH . 'includes/traits/trait-xophz-kitchen-synk-api-recipes.php';
 
 class Xophz_Kitchen_Synk_API {
     use Xophz_Kitchen_Synk_API_Auth;
+    use Xophz_Kitchen_Synk_API_Auth_Recovery;
     use Xophz_Kitchen_Synk_API_Quota;
     use Xophz_Kitchen_Synk_API_AI;
     use Xophz_Kitchen_Synk_API_Recipes;
@@ -44,6 +46,30 @@ class Xophz_Kitchen_Synk_API {
         register_rest_route( 'kitchen-synk/v1', '/register', array(
             'methods'             => 'POST',
             'callback'            => array( $this, 'register_user' ),
+            'permission_callback' => '__return_true',
+        ) );
+
+        register_rest_route( 'kitchen-synk/v1', '/login-otp/send', array(
+            'methods'             => 'POST',
+            'callback'            => array( $this, 'send_login_otp' ),
+            'permission_callback' => '__return_true',
+        ) );
+
+        register_rest_route( 'kitchen-synk/v1', '/login-otp/verify', array(
+            'methods'             => 'POST',
+            'callback'            => array( $this, 'verify_login_otp' ),
+            'permission_callback' => '__return_true',
+        ) );
+
+        register_rest_route( 'kitchen-synk/v1', '/password-reset/send', array(
+            'methods'             => 'POST',
+            'callback'            => array( $this, 'send_password_reset_otp' ),
+            'permission_callback' => '__return_true',
+        ) );
+
+        register_rest_route( 'kitchen-synk/v1', '/password-reset/confirm', array(
+            'methods'             => 'POST',
+            'callback'            => array( $this, 'confirm_password_reset' ),
             'permission_callback' => '__return_true',
         ) );
 

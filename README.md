@@ -48,7 +48,7 @@ Each connector resolves in core's order: its environment variable, then its PHP 
 | Access | Routes |
 | :-- | :-- |
 | Logged-in only | `/gemini/*`, `/generate-recipes`, `/generate-meal-plan`, `/save-recipe`, `/regenerate-recipe-image` (also capped at 20 Gemini calls per user per hour), `/quota`, `/profile`, `/update-username`, `/license`, `/referral` |
-| Public on purpose, rate limited per IP (`REMOTE_ADDR`) and, where it names one, per target | `/login` (30 failures per IP and 10 per login in 15 minutes), `/register` and `/register-and-checkout` (20 per IP per hour, shared), `/send-otp` (15 per IP and 5 per email per hour), `/barcode-lookup` (120 per IP per 10 minutes), `/checkout/session` (20 per IP per hour), `/checkout/verify` (30 per IP per hour) |
+| Public on purpose, rate limited per IP (`REMOTE_ADDR`) and, where it names one, per target | `/login` (30 failures per IP and 10 per login in 15 minutes), `/login-otp/send` (15 per IP and 5 per target per hour), `/login-otp/verify` (30 per IP in 15 minutes), `/password-reset/send` (15 per IP and 5 per target per hour), `/password-reset/confirm` (20 per IP in 15 minutes), `/register` and `/register-and-checkout` (20 per IP per hour, shared), `/send-otp` (15 per IP and 5 per email per hour), `/barcode-lookup` (120 per IP per 10 minutes), `/checkout/session` (20 per IP per hour), `/checkout/verify` (30 per IP per hour) |
 | Public, no limit needed | `/me` (reports a guest), `/logout`, `/connectors/google-tag` (the public tag id) |
 | Admin (`manage_options`) | `/connectors/stripe`, saving the Google tag |
 | Signed by Stripe | `/stripe/webhook` |
@@ -56,7 +56,7 @@ Each connector resolves in core's order: its environment variable, then its PHP 
 Notes:
 
 * `/quota` returns the caller's own daily AI quota. Only an admin may pass `user_id` to read someone else's, and reading never writes. A quota rolls over to a new day when its owner next uses AI.
-* A sign-up code is good for five wrong guesses. The plan on a new account is always `starter`; a paid plan comes from a paid Stripe checkout or a referral reward, never from a request field (`/register`, `/profile`).
+* A sign-up, login, or password-reset 6-digit code expires after 15 minutes and burns after five wrong guesses. Login and password-reset OTP send routes always return a neutral response to prevent account enumeration. The plan on a new account is always `starter`; a paid plan comes from a paid Stripe checkout or a referral reward, never from a request field (`/register`, `/profile`).
 * `/checkout/session` checks the price with Stripe. If the Stripe price has `user_type` in its metadata, that plan is used, so tag each price with its plan (`individual`, `family`, `lifetime`) to stop a cheap price being bought under a dearer plan name.
 * `/checkout/verify` only accepts a paid session less than a day old, and never signs a payer in to an account that already existed.
 * Images sent to the Gemini scan routes are capped at 5 MB decoded (413 above that), and the non-REST `/api/gemini/*` paths read at most 7 MB of request body.
