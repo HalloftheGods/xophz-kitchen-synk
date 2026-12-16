@@ -44,6 +44,8 @@ if ( ! function_exists( 'xophz_kitchen_synk_get_base_url' ) ) {
 
 require_once XOPHZ_KITCHEN_SYNK_PATH . 'includes/class-kitchen-synk-connectors.php';
 Kitchen_Synk_Connectors::init();
+require_once XOPHZ_KITCHEN_SYNK_PATH . 'includes/class-kitchen-synk-mobile-auth.php';
+Kitchen_Synk_Mobile_Auth::init();
 require_once XOPHZ_KITCHEN_SYNK_PATH . 'includes/class-kitchen-synk-ai-gate.php';
 require_once XOPHZ_KITCHEN_SYNK_PATH . 'includes/class-kitchen-synk-gemini.php';
 require_once XOPHZ_KITCHEN_SYNK_PATH . 'includes/class-kitchen-synk-rate-limit.php';
@@ -246,14 +248,18 @@ class Xophz_Kitchen_Synk {
      * @return string[]
      */
     private function get_allowed_origins() {
-        $origins = apply_filters( 'xophz_kitchen_synk_allowed_origins', array( home_url(), site_url() ) );
+        $defaults = array_merge(
+            array( home_url(), site_url() ),
+            Kitchen_Synk_Mobile_Auth::allowed_origins()
+        );
+        $origins = apply_filters( 'xophz_kitchen_synk_allowed_origins', $defaults );
 
         return array_values( array_unique( array_filter( array_map( array( $this, 'normalize_origin' ), (array) $origins ) ) ) );
     }
 
     /**
      * Reduces a URL or an Origin header to scheme://host[:port] in lower case, or '' when it is not
-     * an http(s) origin.
+     * an http(s)/capacitor origin.
      *
      * @param mixed $value URL or Origin header value.
      * @return string
@@ -265,7 +271,7 @@ class Xophz_Kitchen_Synk {
         }
 
         $scheme = strtolower( $parts['scheme'] );
-        if ( 'http' !== $scheme && 'https' !== $scheme ) {
+        if ( 'http' !== $scheme && 'https' !== $scheme && 'capacitor' !== $scheme ) {
             return '';
         }
 

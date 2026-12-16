@@ -8,6 +8,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 require_once XOPHZ_KITCHEN_SYNK_PATH . 'includes/traits/trait-kitchen-synk-api-stripe.php';
+require_once XOPHZ_KITCHEN_SYNK_PATH . 'includes/traits/trait-kitchen-synk-api-revenuecat.php';
 require_once XOPHZ_KITCHEN_SYNK_PATH . 'includes/traits/trait-xophz-kitchen-synk-api-quota.php';
 require_once XOPHZ_KITCHEN_SYNK_PATH . 'includes/traits/trait-kitchen-synk-api-ai.php';
 require_once XOPHZ_KITCHEN_SYNK_PATH . 'includes/traits/trait-kitchen-synk-api-barcode.php';
@@ -16,6 +17,7 @@ require_once XOPHZ_KITCHEN_SYNK_PATH . 'includes/traits/trait-kitchen-synk-api-s
 
 class Kitchen_Synk_API {
     use Kitchen_Synk_API_Stripe_Trait;
+    use Kitchen_Synk_API_RevenueCat_Trait;
     use Xophz_Kitchen_Synk_API_Quota;
     use Kitchen_Synk_API_AI_Trait;
     use Kitchen_Synk_API_Barcode_Trait;
@@ -116,6 +118,12 @@ class Kitchen_Synk_API {
         register_rest_route( 'kitchen-synk/v1', '/stripe/webhook', array(
             'methods'             => WP_REST_Server::CREATABLE,
             'callback'            => array( $this, 'rest_stripe_webhook' ),
+            'permission_callback' => '__return_true',
+        ) );
+
+        register_rest_route( 'kitchen-synk/v1', '/revenuecat/webhook', array(
+            'methods'             => WP_REST_Server::CREATABLE,
+            'callback'            => array( $this, 'rest_revenuecat_webhook' ),
             'permission_callback' => '__return_true',
         ) );
 

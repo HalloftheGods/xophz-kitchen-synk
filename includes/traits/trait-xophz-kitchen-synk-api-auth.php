@@ -157,6 +157,7 @@ trait Xophz_Kitchen_Synk_API_Auth {
         $payload = array(
             'success' => true,
             'nonce'   => $nonce,
+            'token'   => Kitchen_Synk_Mobile_Auth::issue_token( (int) $user->ID ),
             'user'    => $user_data,
             'profile' => is_array( $saved_profile ) ? $saved_profile : null,
         );
@@ -169,6 +170,7 @@ trait Xophz_Kitchen_Synk_API_Auth {
     }
 
     public function logout_user( WP_REST_Request $request ) {
+        Kitchen_Synk_Mobile_Auth::revoke_current_request_token();
         wp_logout();
         return rest_ensure_response( array( 'success' => true ) );
     }

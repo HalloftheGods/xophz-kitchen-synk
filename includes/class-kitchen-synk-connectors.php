@@ -21,8 +21,9 @@ class Kitchen_Synk_Connectors {
 	 */
 	const GEMINI_CONNECTORS = array( 'google' );
 
-	const STRIPE_SECRET_CONNECTOR  = 'stripe_secret_key';
-	const STRIPE_WEBHOOK_CONNECTOR = 'kitchen_synk_stripe_webhook_secret';
+	const STRIPE_SECRET_CONNECTOR     = 'stripe_secret_key';
+	const STRIPE_WEBHOOK_CONNECTOR    = 'kitchen_synk_stripe_webhook_secret';
+	const REVENUECAT_WEBHOOK_CONNECTOR = 'kitchen_synk_revenuecat_webhook_secret';
 
 	public static function init() {
 		add_action( 'wp_connectors_init', array( __CLASS__, 'register_connectors' ) );
@@ -81,24 +82,41 @@ class Kitchen_Synk_Connectors {
 		if ( ! is_object( $registry ) || ! method_exists( $registry, 'register' ) ) {
 			return;
 		}
-		if ( function_exists( 'wp_is_connector_registered' ) && wp_is_connector_registered( self::STRIPE_WEBHOOK_CONNECTOR ) ) {
-			return;
+		if ( ! function_exists( 'wp_is_connector_registered' ) || ! wp_is_connector_registered( self::STRIPE_WEBHOOK_CONNECTOR ) ) {
+			$registry->register(
+				self::STRIPE_WEBHOOK_CONNECTOR,
+				array(
+					'name'           => 'Kitchen Synk Stripe Webhook Secret',
+					'description'    => 'Signing secret (whsec_...) used to verify Stripe webhook calls to Kitchen Synk.',
+					'type'           => 'api_key',
+					'authentication' => array(
+						'method'          => 'api_key',
+						'setting_name'    => 'kitchen_synk_stripe_webhook_secret',
+						'constant_name'   => 'KITCHEN_SYNK_STRIPE_WEBHOOK_SECRET',
+						'env_var_name'    => 'KITCHEN_SYNK_STRIPE_WEBHOOK_SECRET',
+						'credentials_url' => 'https://dashboard.stripe.com/webhooks',
+					),
+				)
+			);
 		}
-		$registry->register(
-			self::STRIPE_WEBHOOK_CONNECTOR,
-			array(
-				'name'           => 'Kitchen Synk Stripe Webhook Secret',
-				'description'    => 'Signing secret (whsec_...) used to verify Stripe webhook calls to Kitchen Synk.',
-				'type'           => 'api_key',
-				'authentication' => array(
-					'method'          => 'api_key',
-					'setting_name'    => 'kitchen_synk_stripe_webhook_secret',
-					'constant_name'   => 'KITCHEN_SYNK_STRIPE_WEBHOOK_SECRET',
-					'env_var_name'    => 'KITCHEN_SYNK_STRIPE_WEBHOOK_SECRET',
-					'credentials_url' => 'https://dashboard.stripe.com/webhooks',
-				),
-			)
-		);
+
+		if ( ! function_exists( 'wp_is_connector_registered' ) || ! wp_is_connector_registered( self::REVENUECAT_WEBHOOK_CONNECTOR ) ) {
+			$registry->register(
+				self::REVENUECAT_WEBHOOK_CONNECTOR,
+				array(
+					'name'           => 'Kitchen Synk RevenueCat Webhook Secret',
+					'description'    => 'Authorization secret used to verify RevenueCat webhook calls to Kitchen Synk.',
+					'type'           => 'api_key',
+					'authentication' => array(
+						'method'          => 'api_key',
+						'setting_name'    => 'kitchen_synk_revenuecat_webhook_secret',
+						'constant_name'   => 'KITCHEN_SYNK_REVENUECAT_WEBHOOK_SECRET',
+						'env_var_name'    => 'KITCHEN_SYNK_REVENUECAT_WEBHOOK_SECRET',
+						'credentials_url' => 'https://app.revenuecat.com',
+					),
+				)
+			);
+		}
 	}
 
 	/** Gemini API key from the Google connector, or '' when none is configured. */
@@ -120,6 +138,29 @@ class Kitchen_Synk_Connectors {
 	/** Stripe webhook signing secret, or '' when none is configured. */
 	public static function stripe_webhook_secret(): string {
 		return self::get_key( self::STRIPE_WEBHOOK_CONNECTOR );
+	}
+
+	/**
+	 * RevenueCat webhook authorization secret, or '' when none is configured.
+	 * Falls back directly to env/constant/option if WP Connectors API is unavailable.
+	 */
+	public static function revenuecat_webhook_secret(): string {
+		$via_connector = self::get_key( self::REVENUECAT_WEBHOOK_CONNECTOR );
+		if ( '' !== $via_connector ) {
+			return $via_connector;
+		}
+
+		$from_env = self::from_env( 'KITCHEN_SYNK_REVENUECAT_WEBHOOK_SECRET' );
+		if ( '' !== $from_env ) {
+			return $from_env;
+		}
+
+		$from_constant = self::from_constant( 'KITCHEN_SYNK_REVENUECAT_WEBHOOK_SECRET' );
+		if ( '' !== $from_constant ) {
+			return $from_constant;
+		}
+
+		return self::from_option( 'kitchen_synk_revenuecat_webhook_secret' );
 	}
 
 	/**

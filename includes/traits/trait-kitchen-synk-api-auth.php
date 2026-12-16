@@ -173,6 +173,7 @@ trait Kitchen_Synk_API_Auth_Trait {
                 'success'                 => true,
                 'status'                  => 'registered',
                 'nonce'                   => wp_create_nonce( 'wp_rest' ),
+                'token'                   => Kitchen_Synk_Mobile_Auth::issue_token( (int) $user_id ),
                 'user_id'                 => $user_id,
                 'referred_reward_applied' => $referred_reward_applied,
                 'user'                    => array(
